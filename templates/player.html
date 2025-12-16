@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <title>Quiz Player</title>
+  <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
+  <style>
+    /* CSS remains the same */
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      background-color: #f4f7f6;
+      color: #333;
+      padding-top: 50px;
+    }
+
+    .container {
+      max-width: 600px;
+      margin: 0 auto;
+      background: white;
+      padding: 30px;
+      border-radius: 10px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    }
+
+    h1 {
+      color: #2c3e50;
+      margin-bottom: 20px;
+    }
+
+    .input-group label {
+      display: block;
+      margin-bottom: 8px;
+      font-weight: bold;
+      color: #7f8c8d;
+    }
+
+    .input-group input {
+      width: calc(100% - 20px);
+      padding: 10px;
+      margin-bottom: 20px;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      box-sizing: border-box;
+      font-size: 16px;
+    }
+
+    button {
+      background-color: #3498db;
+      color: white;
+      border: none;
+      padding: 12px 25px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 16px;
+      transition: background-color 0.3s;
+    }
+
+    button:hover:not(:disabled) {
+      background-color: #2980b9;
+    }
+
+    button:disabled {
+      background-color: #95a5a6;
+      cursor: not-allowed;
+    }
+
+    #waiting_view {
+      display: none;
+    }
+
+    .loader {
+      border: 6px solid #f3f3f3;
+      border-top: 6px solid #3498db;
+      border-radius: 50%;
+      width: 40px;
+      height: 40px;
+      animation: spin 2s linear infinite;
+      margin: 20px auto;
+    }
+
+    @keyframes spin {
+      0% {
+        transform: rotate(0deg);
+      }
+
+      100% {
+        transform: rotate(360deg);
+      }
+    }
+
+    .progress-item {
+      display: inline-block;
+      padding: 5px 10px;
+      margin: 0 3px;
+      border-radius: 5px;
+      color: white;
+      font-weight: bold;
+      min-width: 30px;
+    }
+
+    .status-submitted {
+      background-color: #2ecc71;
+      /* Green (Submitted) */
+    }
+
+    .status-unsubmitted {
+      background-color: #bdc3c7;
+      /* Gray (Unsubmitted/Missed) */
+    }
+
+    .status-current {
+      background-color: #f39c12;
+      /* Orange/Active */
+    }
+
+    .mc-option {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 10px;
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      box-sizing: border-box;
+      font-size: 16px;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .mc-option:hover {
+      background-color: #eee;
+    }
+
+    .mc-option.selected {
+      background-color: #3498db;
+      color: white;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1 id="quiz_h1_title">{{ quiz_title }}</h1>
+
+    <div id="progress_tracker"
+      style="margin-bottom: 25px; min-height: 40px; display: flex; justify-content: center; align-items: center; flex-wrap: wrap;">
+    </div>
+
+    <div id="join_view">
+      <p>Please enter your complete name and course for the competition.</p>
+      <div class="input-group">
+        <label for="player_name">Name (e.g., Bautista, Julie Anne - BSIT)</label>
+        <input type="text" id="player_name" placeholder="Enter name and course" required>
+        <button onclick="confirmJoin()">Join Game</button>
+      </div>
+    </div>
+
+    <div id="waiting_view">
+      <h2>Waiting for the Quiz Master...</h2>
+      <div class="loader"></div>
+      <p id="player_status">You have successfully joined the game.</p>
+      <p>Keep this page open. The quiz will start shortly!</p>
+    </div>
+
+    <div id="question_view" style="display: none;">
+      <h2 id="question_text"></h2>
+      <p>Category: <span id="category"></span> | Points: <span id="points_display"></span></p>
+      <p>Time remaining: <span id="timer"></span> seconds</p>
+
+      <div id="answer_area">
+      </div>
+
+      <div id="status"></div>
+    </div>
+
+    <div id="feedback_view" style="display: none; margin-top: 20px;">
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    let startTime;
+    let hasJoined = false;
+    let countdownInterval;
+    let currentHistory = []; // Local history of {q_num, submitted}
+    let currentQuestionNumber = 0;
+    let currentQuestionType = 'text';
+
+    const views = {
+      join: document.getElementById("join_view"),
+      waiting: document.getElementById("waiting_view"),
+      question: document.getElementById("question_view"),
+      feedback: document.getElementById("feedback_view") // FIX: New view
+    };
+
+    function showView(viewName) {
+      Object.values(views).forEach(v => v.style.display = 'none');
+      if (views[viewName]) {
+        views[viewName].style.display = 'block';
+      }
+      // FIX: Hide feedback view when switching to join/question view
+      if (viewName !== 'waiting') views.feedback.style.display = 'none';
+    }
+
+    // --- Title Update Logic ---
+    function updateTitle(title) {
+      document.getElementById("quiz_h1_title").innerText = title;
+    }
+    socket.on("title_update", (data) => {
+      updateTitle(data.title);
+    });
+
+    // --- Join Logic ---
+    function confirmJoin() {
+      const nameInput = document.getElementById("player_name");
+      const name = nameInput.value.trim();
+      if (!name) {
+        alert("Please enter your name and course!");
+        return;
+      }
+      const confirmation = confirm(`Are you sure you want to join as: ${name}?`);
+      if (confirmation) {
+        joinPlayer(name);
+      }
+    }
+
+    function joinPlayer(name) {
+      if (hasJoined) return;
+      socket.emit("join_player", {
+        name
+      });
+      document.getElementById("player_status").innerText = `Joined as: ${name}`;
+      hasJoined = true;
+      showView('waiting');
+    }
+
+    // --- Progress Tracker Logic ---
+    function renderTracker() {
+      const tracker = document.getElementById("progress_tracker");
+      // Use Max of current history or current question number
+      const maxQ = Math.max(currentQuestionNumber, currentHistory.length);
+
+      if (maxQ === 0) {
+        tracker.innerHTML = '<p style="color:#7f8c8d; font-size: 0.9em;">No questions played yet.</p>';
+        return;
+      }
+
+      let trackerHtml = '';
+
+      for (let i = 1; i <= maxQ; i++) {
+        const historyItem = currentHistory.find(item => item.q_num === i);
+        let className = 'status-unsubmitted';
+
+        if (historyItem) {
+          // Submitted status is now stored in history
+          className = historyItem.submitted ? 'status-submitted' : 'status-unsubmitted';
+        }
+
+        if (i === currentQuestionNumber) {
+          className = 'status-current'; // Active question overrides submitted/unsubmitted for CURRENT question
+        }
+
+        trackerHtml += `<span class="progress-item ${className}">Q${i}</span>`;
+      }
+
+      tracker.innerHTML = trackerHtml;
+    }
+
+    // --- MC/Text Answer Area Render ---
+    function renderAnswerArea(question) {
+      const answerArea = document.getElementById("answer_area");
+      answerArea.innerHTML = '';
+      currentQuestionType = question.type;
+
+      if (question.type === 'text' || !question.options) {
+        answerArea.innerHTML = `
+                <input type="text" id="answer_input" placeholder="Your answer" style="width: 95%;">
+                <button onclick="submitAnswer()" id="submit_button">Submit Answer</button>
+            `;
+      } else if (question.type === 'mc' && question.options) {
+        // FIX: Options are sent as JSON string, parse them
+        const options = JSON.parse(question.options);
+        let mcHtml = '';
+
+        ['A', 'B', 'C', 'D'].forEach(key => {
+          if (options[key]) {
+            mcHtml += `<div class="mc-option" data-option="${options[key]}">${key}. ${options[key]}</div>`;
+          }
+        });
+
+        answerArea.innerHTML = `
+                ${mcHtml}
+                <button onclick="submitAnswer()" id="submit_button" disabled>Submit Answer</button>
+                <input type="hidden" id="selected_mc_answer" value="">
+            `;
+
+        document.querySelectorAll('.mc-option').forEach(optionDiv => {
+          optionDiv.addEventListener('click', function () {
+            document.querySelectorAll('.mc-option').forEach(d => d.classList.remove('selected'));
+            this.classList.add('selected');
+            document.getElementById('selected_mc_answer').value = this.dataset.option;
+            document.getElementById('submit_button').disabled = false;
+          });
+        });
+      }
+    }
+
+
+    // --- Question Logic ---
+    socket.on("new_question", question => {
+      if (countdownInterval) clearInterval(countdownInterval);
+
+      showView('question');
+      document.getElementById("question_text").innerText = question.question;
+      document.getElementById("category").innerText = question.category;
+      document.getElementById("points_display").innerText = question.points;
+      document.getElementById("timer").innerText = question.time_limit;
+      document.getElementById("status").innerText = "Time started! Submit your answer.";
+
+      // FIX: Hide feedback view when new question starts
+      views.feedback.style.display = 'none';
+
+      renderAnswerArea(question);
+
+      currentQuestionNumber = question.q_num;
+      renderTracker();
+
+      startTime = Date.now();
+      let remaining = question.time_limit;
+      const submitButton = document.getElementById("submit_button");
+
+      countdownInterval = setInterval(() => {
+        remaining -= 1;
+        document.getElementById("timer").innerText = remaining;
+        if (remaining <= 0) {
+          clearInterval(countdownInterval);
+          submitButton.disabled = true;
+          document.getElementById("status").innerText = "Time's up! Waiting for result...";
+          // Manually update tracker for non-submitters
+          updateHistorySubmitted(currentQuestionNumber, false);
+        }
+      }, 1000);
+    });
+
+    function updateHistorySubmitted(q_num, submitted) {
+      const existingIndex = currentHistory.findIndex(item => item.q_num === q_num);
+
+      if (existingIndex === -1) {
+        currentHistory.push({q_num: q_num, submitted: submitted});
+      } else {
+        currentHistory[existingIndex].submitted = submitted;
+      }
+      renderTracker();
+    }
+
+
+    function submitAnswer() {
+      const submitButton = document.getElementById("submit_button");
+      if (submitButton.disabled) return;
+
+      let answer;
+      if (currentQuestionType === 'mc') {
+        answer = document.getElementById("selected_mc_answer").value;
+        if (!answer) {
+          alert("Please select an option!");
+          return;
+        }
+      } else {
+        const answerInput = document.getElementById("answer_input");
+        answer = answerInput.value;
+        if (!answer) {
+          alert("Please type an answer!");
+          return;
+        }
+      }
+
+      const time_taken = (Date.now() - startTime) / 1000;
+
+      socket.emit("submit_answer", {
+        answer,
+        time_taken: time_taken.toFixed(3)
+      });
+
+      document.getElementById("status").innerText = `Answer submitted at ${time_taken.toFixed(2)}s. Waiting for end of round...`;
+      submitButton.disabled = true;
+
+      if (currentQuestionType === 'mc') {
+        document.querySelectorAll('.mc-option').forEach(d => d.style.pointerEvents = 'none');
+      }
+    }
+
+    // Player only sees submission confirmation (sent only to this client)
+    socket.on("answer_result", data => {
+      document.getElementById("status").innerText =
+        `✅ Answer submitted at ${data.time_taken}s. Waiting for end of round...`;
+
+      // FIX: Update local history to mark this question as 'submitted'
+      updateHistorySubmitted(data.q_num, true);
+    });
+
+    socket.on("question_ended", data => {
+      if (countdownInterval) clearInterval(countdownInterval);
+      showView('waiting');
+      document.getElementById("player_status").innerText = "Round over. Scores updated. Waiting for next question.";
+      document.getElementById("status").innerText = "";
+
+      // FIX: If the player did not submit, ensure the tracker is updated to 'unsubmitted' (gray)
+      updateHistorySubmitted(data.q_num, currentHistory.some(item => item.q_num === data.q_num && item.submitted));
+    });
+
+    // FIX: New listener for correct answer reveal (shows final result)
+    socket.on("correct_answer_reveal", data => {
+      views.feedback.style.display = 'block';
+
+      let resultHtml = `<h3>Final Result for Q${data.q_num}:</h3>`;
+
+      // Use local history to determine if the player submitted for this round
+      const submitted = currentHistory.some(item => item.q_num === data.q_num && item.submitted);
+
+      let correctText;
+      let options = data.options ? JSON.parse(data.options) : null;
+
+      if (data.type === 'mc' && options) {
+        const correctKey = Object.keys(options).find(key => options[key] === data.correct_answers[0]);
+        correctText = `Option ${correctKey}: ${data.correct_answers[0]}`;
+      } else {
+        correctText = data.correct_answers.join(' OR ');
+      }
+
+      // Provide feedback based on submission status
+      if (!submitted) {
+        resultHtml += `
+                <p style="color: #e74c3c; font-weight: bold;">❌ You did not submit an answer this round (0 points).</p>
+            `;
+      } else {
+        resultHtml += `
+                <p style="font-weight: bold;">Your answer was submitted. Check the scoreboard for your points!</p>
+            `;
+      }
+
+      resultHtml += `
+            <p style="color: #2ecc71; font-weight: bold; margin-top: 10px;">✅ Correct Answer: ${correctText}</p>
+            <p>Potential Points: ${data.points}</p>
+        `;
+
+      views.feedback.innerHTML = resultHtml;
+    });
+
+    socket.on("error_message", data => {
+      alert("Error: " + data.msg);
+    });
+
+    // Initial view load
+    showView('join');
+    renderTracker();
+  </script>
+</body>
+
+</html>

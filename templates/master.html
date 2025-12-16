@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <title>Quiz Master Control Panel</title>
+  <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
+  <style>
+    /* CSS remains the same */
+    body {
+      font-family: Arial, sans-serif;
+      padding: 20px;
+      background-color: #ecf0f1;
+      color: #333;
+    }
+
+    h1 {
+      color: #2c3e50;
+      border-bottom: 2px solid #bdc3c7;
+      padding-bottom: 10px;
+    }
+
+    .section {
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+      margin-bottom: 30px;
+    }
+
+    #status {
+      padding: 10px;
+      background-color: #e8f0fe;
+      border: 1px solid #c5d8fc;
+      border-radius: 5px;
+      margin-bottom: 20px;
+      font-weight: bold;
+    }
+
+    /* Input Form Styles */
+    .question-form input,
+    .question-form select,
+    .section input {
+      padding: 8px;
+      margin: 5px 10px 10px 0;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      box-sizing: border-box;
+    }
+
+    #question_text {
+      width: 60%;
+    }
+
+    #answers,
+    #mc_option_a,
+    #mc_option_b,
+    #mc_option_c,
+    #mc_option_d {
+      width: 25%;
+    }
+
+    #time_limit,
+    #points {
+      width: 80px;
+    }
+
+    .question-form button,
+    .section button {
+      background-color: #2ecc71;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background-color 0.3s;
+    }
+
+    .question-form button:hover,
+    .section button:hover {
+      background-color: #27ae60;
+    }
+
+    /* Table Styles */
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin-top: 15px;
+      font-size: 0.9em;
+    }
+
+    table th,
+    table td {
+      border: 1px solid #ddd;
+      padding: 10px;
+      text-align: left;
+      /* FIX: Ensure score column is centered */
+    }
+
+    table th:last-child,
+    table td:last-child {
+      text-align: center;
+    }
+
+    table th {
+      background-color: #34495e;
+      color: white;
+    }
+
+    table tr:nth-child(even) {
+      background-color: #f2f2f2;
+    }
+
+    /* In-line Editing Styles */
+    td[contenteditable="true"] {
+      border: 1px dashed #3498db;
+      padding: 9px;
+    }
+
+    #player_answer_table th:nth-child(2) {
+      background-color: #f39c12;
+    }
+
+    .delete-button {
+      background-color: #e74c3c;
+    }
+
+    .send-button {
+      background-color: #f39c12;
+    }
+
+    .action-button {
+      background-color: #3498db;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>Quiz Master Control Panel</h1>
+
+  <div id="status">Status: Connecting...</div>
+
+  <div class="section">
+    <h2>Quiz Settings</h2>
+    <input type="text" id="quiz_title_input" placeholder="Enter Quiz Title" value="{{ quiz_title }}">
+    <button onclick="updateQuizTitle()">Update Title</button>
+    <p id="current_title_display" style="font-weight: bold; margin-top: 10px;">Current Title: {{ quiz_title }}</p>
+  </div>
+
+
+  <div class="section question-form">
+    <h2>Add New Question</h2>
+    <select id="question_type_select" onchange="toggleAnswerInputs()">
+      <option value="text">Text Input (Single Answer)</option>
+      <option value="mc">Multiple Choice (Buttons)</option>
+    </select>
+
+    <input type="text" id="question_text" placeholder="Question Text" style="width: 70%;">
+
+    <div id="answer_inputs_container">
+    </div>
+
+    <input type="number" id="time_limit" placeholder="Time (s)" min="1" value="30">
+    <input type="number" id="points" placeholder="Points" min="1" value="10">
+    <select id="difficulty">
+      <option value="Easy">Easy</option>
+      <option value="Medium">Medium</option>
+      <option value="Hard">Hard</option>
+    </select>
+    <button onclick="addOrUpdateQuestion()">Add New Question</button>
+    <button onclick="clearForm()" style="background-color: #95a5a6;">Clear Form</button>
+  </div>
+
+  <div class="section">
+    <h2>Live Player Answers & Score</h2>
+    <p>Displays answers as they are submitted during an active question.</p>
+    <table id="player_answer_table">
+      <thead>
+        <tr>
+          <th>Player Name</th>
+          <th id="current_q_header" style="width: 40%;">Answer (Q?)</th>
+          <th style="width: 100px;">Score</th>
+        </tr>
+      </thead>
+      <tbody>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Questions List (In-line Editing)</h2>
+    <p>Click on any cell to edit it directly. Click "Save All" when done.</p>
+    <table id="question_table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Question</th>
+          <th>Answers</th>
+          <th>Type</th>
+          <th>Time</th>
+          <th>Points</th>
+          <th>Difficulty</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      </tbody>
+    </table>
+    <button onclick="saveAllEdits()" class="action-button" style="margin-top: 15px;">💾 Save All In-line
+      Changes</button>
+  </div>
+
+  <div class="section" style="background-color: #fce8e8;">
+    <h2>Active Question Control</h2>
+    <p>Use this button to immediately end the current question's timer and begin the reveal sequence.</p>
+    <button onclick="forceStopQuestion()" class="delete-button" id="force_stop_btn">🛑 FORCE STOP QUESTION</button>
+  </div>
+
+  <script>
+    const socket = io();
+    let questions = {{questions | tojson }};
+    // FIX: Store initial players here, but rely on scoreboard_update for current state
+    let initialPlayers = {{players | tojson}};
+    const MASTER_NAME = "Quizmaster";
+    let currentQIndex = -1;
+    let currentQPoints = 0;
+    let currentQuestionType = 'text';
+
+    // FIX: Local map to track player answers during the round for Master display
+    let playerAnswersDuringRound = {};
+
+    const playerAnswerTableBody = document.querySelector("#player_answer_table tbody");
+    const currentQHeader = document.getElementById("current_q_header");
+
+    function joinMaster() {
+      socket.emit("join_master", {
+        name: MASTER_NAME
+      });
+      document.getElementById("status").innerHTML = `<b>Status:</b> Joined as ${MASTER_NAME}. Waiting for players...`;
+    }
+
+    // NEW: Function to manually fetch the question list
+    async function fetchQuestions() {
+      try {
+        // Assuming there is an API endpoint that returns the full question list (e.g., /api/question)
+        const resp = await fetch("/api/question");
+        const result = await resp.json();
+        if (result.success) {
+          questions = result.questions;
+          renderTable();
+        }
+      } catch (e) {
+        console.error("Failed to fetch questions:", e);
+      }
+    }
+
+    // --- Quiz Title Logic ---
+    async function updateQuizTitle() {
+      const titleInput = document.getElementById("quiz_title_input").value;
+      if (!titleInput.trim()) {
+        alert("Title cannot be empty.");
+        return;
+      }
+      try {
+        const resp = await fetch("/api/title", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            title: titleInput
+          })
+        });
+        const result = await resp.json();
+        if (result.success) {
+          document.getElementById("current_title_display").innerText = `Current Title: ${result.title}`;
+          document.getElementById("status").innerText = `Status: Title updated to "${result.title}"`;
+        } else {
+          alert("Failed to update title: " + result.msg);
+        }
+      } catch (e) {
+        console.error("Error updating title:", e);
+      }
+    }
+
+    // --- Answer Input Toggle Logic ---
+    function toggleAnswerInputs() {
+      const container = document.getElementById("answer_inputs_container");
+      const type = document.getElementById("question_type_select").value;
+      container.innerHTML = '';
+
+      if (type === 'text') {
+        container.innerHTML = `
+          <input type="text" id="answers" placeholder="Correct Answer(s) (comma or | separated)" style="width: 70%;">
+          <input type="text" id="alt_answers" placeholder="Alternative Answers (optional, comma or | separated)" style="width: 70%;">
+        `;
+      } else if (type === 'mc') {
+        container.innerHTML = `
+          <div style="display:flex; flex-direction:column; align-items:flex-start;">
+            <input type="text" id="mc_option_a" placeholder="A: Option A Text" style="width: 70%;">
+            <input type="text" id="mc_option_b" placeholder="B: Option B Text" style="width: 70%;">
+            <input type="text" id="mc_option_c" placeholder="C: Option C Text" style="width: 70%;">
+            <input type="text" id="mc_option_d" placeholder="D: Option D Text" style="width: 70%;">
+            <select id="mc_correct_answer" style="margin-top: 10px; width: 300px;">
+                <option value="">Select Correct Option</option>
+                <option value="A">A</option>
+                <option value="B">B</option>
+                <option value="C">C</option>
+                <option value="D">D</option>
+            </select>
+          </div>
+        `;
+      }
+    }
+
+    // --- Question Management Logic ---
+    async function addOrUpdateQuestion() {
+      const type = document.getElementById("question_type_select").value;
+      const qText = document.getElementById("question_text").value.trim();
+      const time = parseInt(document.getElementById("time_limit").value);
+      const pts = parseInt(document.getElementById("points").value);
+      const diff = document.getElementById("difficulty").value;
+      let ans = [];
+      let altAns = [];
+      let options = null;
+
+      if (type === 'text') {
+        const answersInput = document.getElementById("answers");
+        const altAnswersInput = document.getElementById("alt_answers");
+
+        if (!answersInput) {alert("Answer input not found."); return;}
+
+        // Split by common delimiters: comma, pipe, or just space between words if only one word is provided.
+        ans = answersInput.value.trim().split(/[,\|]+/).map(a => a.trim()).filter(a => a.length > 0);
+
+        if (altAnswersInput) {
+          altAns = altAnswersInput.value.trim().split(/[,\|]+/).map(a => a.trim()).filter(a => a.length > 0);
+        }
+
+      } else if (type === 'mc') {
+        const correctOption = document.getElementById("mc_correct_answer").value;
+        options = {
+          A: document.getElementById("mc_option_a").value.trim(),
+          B: document.getElementById("mc_option_b").value.trim(),
+          C: document.getElementById("mc_option_c").value.trim(),
+          D: document.getElementById("mc_option_d").value.trim()
+        };
+
+        if (!correctOption || !options.A || !options.B || !options.C || !options.D) {
+          alert("For Multiple Choice, ensure all 4 options are filled and the correct option is selected.");
+          return;
+        }
+        ans = [options[correctOption]];
+      }
+
+      if (!qText || ans.length === 0 || !time || !pts) {
+        alert("Please fill in all required fields (Question, Answers/Options, Time, Points)!");
+        return;
+      }
+
+      const data = {
+        question: qText,
+        answers: ans,
+        alt_answers: altAns, // Send explicit alt answers
+        time_limit: time,
+        points: pts,
+        category: diff,
+        type: type,
+        options: options, // Send options as an object (backend handles JSON conversion)
+        index: null
+      };
+
+      try {
+        const resp = await fetch("/api/question", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(data)
+        });
+        const result = await resp.json();
+        if (result.success) {
+          questions = result.questions;
+          renderTable();
+          clearForm();
+          document.getElementById("status").innerText = "Status: New question added successfully!";
+        } else {
+          alert("Failed to save question: " + result.msg);
+        }
+      } catch (err) {
+        console.error("Error adding question:", err);
+        document.getElementById("status").innerText = "Status: Error saving question.";
+      }
+    }
+
+    async function saveAllEdits() {
+      const updatedQuestions = [];
+      let hasChanges = false;
+
+      // FIX: Use a deep copy of questions to compare against
+      const initialQuestions = JSON.parse(JSON.stringify(questions));
+
+      for (let idx = 0; idx < initialQuestions.length; idx++) {
+        const row = document.querySelector(`#question_table tbody tr[data-index="${idx}"]`);
+        if (!row) continue;
+
+        const currentQ = initialQuestions[idx];
+        const newQ = {...currentQ, index: idx};
+        let rowChanged = false;
+
+        try {
+          row.querySelectorAll('td[contenteditable="true"]').forEach(cell => {
+            const field = cell.dataset.field;
+            let newValue = cell.innerText.trim();
+
+            if (field === 'answers') {
+              newValue = newValue.split(/[,\|]+/).map(a => a.trim()).filter(a => a.length > 0);
+            } else if (field === 'time_limit' || field === 'points') {
+              newValue = parseInt(newValue.replace(/[^\d]/g, ''));
+              if (isNaN(newValue) || newValue < 1) {
+                alert(`Invalid number for ${field} in question ${idx + 1}. Value must be a positive integer.`);
+                throw new Error("Invalid input");
+              }
+            } else if (field === 'question' || field === 'category') {
+              if (newValue === '') {
+                alert(`Field ${field} for question ${idx + 1} cannot be empty.`);
+                throw new Error("Invalid input");
+              }
+            }
+
+            if (JSON.stringify(currentQ[field]) !== JSON.stringify(newValue)) {
+              newQ[field] = newValue;
+              rowChanged = true;
+            }
+          });
+        } catch (e) {
+          console.error(e);
+          return; // Stop saving if invalid input found
+        }
+
+        // If the answers list changed, we must re-process it through the API to update alt_answers correctly
+        if (rowChanged) {
+          updatedQuestions.push(newQ);
+          hasChanges = true;
+        }
+      }
+
+
+      if (!hasChanges) {
+        document.getElementById("status").innerText = "Status: No changes detected to save.";
+        return;
+      }
+
+      try {
+        for (const q of updatedQuestions) {
+          const resp = await fetch("/api/question", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify(q)
+          });
+          const result = await resp.json();
+          if (result.success) {
+            questions = result.questions; // Update questions with fresh data
+          }
+        }
+        renderTable();
+        document.getElementById("status").innerText = `Status: ${updatedQuestions.length} questions updated successfully!`;
+
+      } catch (err) {
+        console.error("Error saving in-line edits:", err);
+        document.getElementById("status").innerText = "Status: Error saving in-line edits. See console for details.";
+      }
+    }
+
+    async function deleteQuestion(idx) {
+      if (!confirm("Are you sure you want to delete this question?")) return;
+
+      try {
+        const resp = await fetch(`/api/question/${idx}`, {
+          method: "DELETE"
+        });
+        const result = await resp.json();
+        if (result.success) {
+          questions = result.questions;
+          renderTable();
+          document.getElementById("status").innerText = "Status: Question deleted.";
+        }
+      } catch (err) {
+        console.error("Error deleting question:", err);
+        document.getElementById("status").innerText = "Status: Error deleting question.";
+      }
+    }
+
+    function sendQuestion(idx) {
+      const question = questions[idx];
+      socket.emit("send_question", question);
+      document.getElementById("status").innerText = `Status: Question #${idx + 1} sent: "${question.question.substring(0, 30)}..."`;
+    }
+
+    function clearForm() {
+      document.getElementById("question_text").value = "";
+      document.getElementById("time_limit").value = "30";
+      document.getElementById("points").value = "10";
+      document.getElementById("difficulty").value = "Easy";
+      document.getElementById("question_type_select").value = "text";
+      toggleAnswerInputs();
+    }
+
+    function forceStopQuestion() {
+      if (confirm("Are you sure you want to STOP the current question immediately? This will finalize scores and start the reveal sequence.")) {
+        socket.emit("force_stop_question");
+        document.getElementById("status").innerText = "Status: Force stop signal sent. Finalizing scores...";
+      }
+    }
+
+    function renderTable() {
+      const tbody = document.querySelector("#question_table tbody");
+      tbody.innerHTML = "";
+      questions.forEach((q, idx) => {
+        const tr = document.createElement("tr");
+        tr.dataset.index = idx;
+        tr.innerHTML = `
+          <td>${idx + 1}</td>
+          <td contenteditable="true" data-field="question">${q.question}</td>
+          <td contenteditable="true" data-field="answers">${q.answers.join(' | ')}</td>
+          <td data-field="type">${q.type.toUpperCase()}</td>
+          <td contenteditable="true" data-field="time_limit">${q.time_limit}s</td>
+          <td contenteditable="true" data-field="points">${q.points}</td>
+          <td contenteditable="true" data-field="category">${q.category}</td>
+          <td>
+            <button class="delete-button" onclick="deleteQuestion(${idx})">Delete</button>
+            <button class="send-button" onclick="sendQuestion(${idx})">🚀 Send</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderPlayers(playersData) {
+      playerAnswerTableBody.innerHTML = '';
+      // FIX: Update the global initialPlayers cache with the latest score state
+      initialPlayers = playersData;
+
+      playersData.forEach(p => {
+        const tr = document.createElement("tr");
+        tr.id = `player-row-${p.sid}`;
+
+        const currentAnswer = playerAnswersDuringRound[p.sid] || {answer: '—', submitted: false, correct: false};
+        const lastHistory = p.history.length > 0 ? p.history[p.history.length - 1] : null;
+
+        let answerDisplay = currentAnswer.answer;
+        let bgColor = 'transparent';
+        let color = '#333';
+
+        // State 1: Question is active (display submission status)
+        if (currentQIndex !== -1 && currentAnswer.submitted) {
+          bgColor = '#f39c12'; // Orange for 'Submitted'
+          color = 'white';
+        }
+        // State 2: Question just ended or waiting for next (display final state of last Q)
+        else if (currentQIndex === -1 && lastHistory) {
+          // If we've finished a round, use the color-coded history result
+          answerDisplay = lastHistory.submitted_answer;
+          if (lastHistory.correct) {
+            bgColor = '#2ecc71'; // Green for Correct
+            color = 'white';
+          } else if (lastHistory.submitted) {
+            bgColor = '#e74c3c'; // Red for Wrong
+            color = 'white';
+          } else {
+            bgColor = '#95a5a6'; // Gray for No Answer
+            color = 'white';
+          }
+        }
+
+        tr.innerHTML = `
+                <td>${p.name}</td>
+                <td id="answer-cell-${p.sid}" style="background-color: ${bgColor}; color: ${color};">${answerDisplay}</td>
+                <td style="text-align: center;">${p.score}</td>
+            `;
+        playerAnswerTableBody.appendChild(tr);
+      });
+    }
+
+    // --- SOCKET LISTENERS ---
+    socket.on("connect", () => {
+      joinMaster();
+      renderPlayers(initialPlayers);
+    });
+
+    // FIX: Listener for master disconnection
+    socket.on("master_disconnected", () => {
+      document.getElementById("status").innerText = "Status: The Quiz Master session has ended. Please refresh to attempt to rejoin.";
+    });
+
+    socket.on("title_update", (data) => {
+      document.getElementById("current_title_display").innerText = `Current Title: ${data.title}`;
+      document.getElementById("quiz_title_input").value = data.title;
+    });
+
+    // NEW: Listen for changes made by other Master sessions (Add/Delete/SaveAll)
+    socket.on("master_data_change", () => {
+      fetchQuestions();
+      document.getElementById("status").innerText = "Status: Question data refreshed due to external change.";
+    });
+
+
+    socket.on("scoreboard_update", (playersData) => {
+      // FIX: Reset live answer tracking after final scores are in and update player list
+      playerAnswersDuringRound = {};
+      renderPlayers(playersData);
+    });
+
+    // Master receives this targeted broadcast when *any* player submits
+    socket.on("answer_result", data => {
+      // FIX: Update local map with new submission
+      playerAnswersDuringRound[data.sid] = {
+        answer: data.answer,
+        submitted: true,
+        correct: false
+      };
+
+      document.getElementById("status").innerText =
+        `Status: Player ${data.name} answered. Time: ${data.time_taken}s | Points earned (if correct): ${data.score_delta}`;
+
+      const answerCell = document.getElementById(`answer-cell-${data.sid}`);
+      if (answerCell) {
+        answerCell.innerText = data.answer;
+        answerCell.style.backgroundColor = '#f39c12';
+        answerCell.style.color = 'white';
+      }
+    });
+
+    socket.on("new_question", question => {
+      // FIX: Reset live answer tracking and update header
+      playerAnswersDuringRound = {};
+      currentQIndex = question.q_num;
+      currentQPoints = question.points;
+      currentQuestionType = question.type;
+
+      // Re-render players with clean slate for the new question, scores remain from previous round
+      renderPlayers(initialPlayers);
+
+      currentQHeader.innerHTML = `Answer (Q${currentQIndex}) <span style="font-size: 0.8em; color: green;">— ACTIVE</span>`;
+      document.getElementById("status").innerText = `Status: Question #${currentQIndex} is LIVE! | Points: ${currentQPoints}`;
+    });
+
+    // FIX: Explicitly handle question end for the master side status
+    socket.on("question_ended", data => {
+      document.getElementById("status").innerText = `Status: Question Q${data.q_num} ended. Finalizing results...`;
+      currentQHeader.innerHTML = `Answer (Q${data.q_num}) — ENDED`;
+    });
+
+    socket.on("correct_answer_reveal", data => {
+      const qNum = data.q_num;
+
+      let correctText;
+      let options = data.options ? JSON.parse(data.options) : null;
+
+      if (data.type === 'mc' && options) {
+        const correctKey = Object.keys(options).find(key => options[key] === data.correct_answers[0]);
+        correctText = `Option ${correctKey}: ${data.correct_answers[0]}`;
+      } else {
+        correctText = data.correct_answers.join(' OR ');
+      }
+
+      document.getElementById("status").innerHTML =
+        `<h2>✅ CORRECT ANSWER REVEALED (Q${qNum}): <strong>${correctText}</strong></h2>
+         <p>Points: ${data.points} | Time Limit: ${data.time_limit}s</p>`;
+
+      // FIX: Answer highlighting is now handled by the scoreboard_update handler 
+      // which is fired immediately after this event.
+
+      currentQIndex = -1; // No active question
+    });
+
+
+    socket.on("error_message", data => {
+      alert("Error: " + data.msg);
+      if (data.msg.includes("quiz master already exists")) {
+        document.getElementById("status").innerText = "Status: Another Quiz Master is already connected.";
+      }
+    });
+
+    renderTable();
+    toggleAnswerInputs();
+  </script>
+</body>
+
+</html>

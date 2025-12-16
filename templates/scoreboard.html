@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <title>Live Scoreboard</title>
+  <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
+  <style>
+    /* CSS remains the same */
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #2c3e50 0%, #3498db 100%);
+      color: white;
+      text-align: center;
+      padding: 20px;
+    }
+
+    h1 {
+      font-size: 2.5em;
+      margin-bottom: 30px;
+      text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+    }
+
+    .scoreboard-container {
+      max-width: 95%;
+      margin: 0 auto;
+      background: rgba(255, 255, 255, 0.95);
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+      padding: 20px;
+      color: #333;
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      min-width: 700px;
+      border-collapse: collapse;
+      margin-top: 20px;
+      table-layout: fixed;
+    }
+
+    table th,
+    table td {
+      padding: 10px;
+      border: 1px solid #ddd;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    table th {
+      background-color: #2c3e50;
+      color: white;
+      font-weight: 600;
+      font-size: 1em;
+    }
+
+    table th:first-child,
+    table td:first-child {
+      text-align: left;
+      width: 30%;
+      min-width: 180px;
+    }
+
+    table th:last-child,
+    table td:last-child {
+      font-weight: bold;
+      background-color: #3498db;
+      color: white;
+      width: 10%;
+      min-width: 80px;
+    }
+
+    .q-cell {
+      width: 50px;
+      min-width: 50px;
+      font-weight: bold;
+    }
+
+    .q-correct {
+      background-color: #2ecc71;
+      color: white;
+    }
+
+    .q-wrong {
+      background-color: #e74c3c;
+      color: white;
+    }
+
+    .q-missed {
+      background-color: #95a5a6;
+      /* Gray for no answer */
+      color: white;
+    }
+
+    /* Rank highlighting */
+    table tr:first-child td {
+      background-color: #ffd700;
+      color: #333;
+    }
+
+    table tr:nth-child(2) td {
+      background-color: #c0c0c0;
+      color: #333;
+    }
+
+    table tr:nth-child(3) td {
+      background-color: #cd7f32;
+      color: white;
+    }
+
+    /* Ensure the score column retains color when top rank is highlighted */
+    table tr:first-child td:last-child,
+    table tr:nth-child(2) td:last-child,
+    table tr:nth-child(3) td:last-child {
+      background-color: #3498db;
+      color: white;
+    }
+
+    #reveal_area {
+      background-color: rgba(0, 0, 0, 0.3);
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+    }
+  </style>
+</head>
+
+<body>
+  <h1 id="quiz_title_display">{{ quiz_title }} Live Scoreboard</h1>
+
+  <div id="reveal_area" style="min-height: 80px;">
+  </div>
+
+  <div class="scoreboard-container">
+    <table id="score_table">
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <script>
+    const socket = io();
+    const tableHead = document.querySelector("#score_table thead");
+    const tableBody = document.querySelector("#score_table tbody");
+    const revealArea = document.getElementById("reveal_area");
+
+    let totalQuestions = 0;
+    let currentQNumber = -1; // Track the current question number
+
+    // --- Title Update Logic ---
+    function updateTitle(title) {
+      document.getElementById("quiz_title_display").innerText = `${title} Live Scoreboard`;
+    }
+    socket.on("title_update", (data) => {
+      updateTitle(data.title);
+    });
+
+
+    function renderScoreboard(players) {
+      if (players.length === 0) {
+        tableHead.innerHTML = '<tr><th>Player</th><th>Score</th></tr>';
+        tableBody.innerHTML = '<tr><td colspan="2" style="text-align:center;">No players joined yet.</td></tr>';
+        return;
+      }
+
+      totalQuestions = players.reduce((max, p) => Math.max(max, p.history.length), 0);
+
+      // Determine max question number based on current game state
+      const maxQPlayed = players.reduce((max, p) => Math.max(max, p.history.length), 0);
+      const totalColumns = Math.max(maxQPlayed, currentQNumber);
+
+      let headerHtml = '<tr><th>Player Name</th>';
+      for (let i = 1; i <= totalColumns; i++) {
+        headerHtml += `<th class="q-cell">Q${i}</th>`;
+      }
+      headerHtml += '<th>TOTAL</th></tr>';
+      tableHead.innerHTML = headerHtml;
+
+      tableBody.innerHTML = "";
+      players.forEach((player) => {
+        const tr = document.createElement("tr");
+        tr.id = "player_" + player.sid;
+
+        let rowHtml = `<td>${player.name}</td>`;
+
+        const historyMap = player.history.reduce((map, item) => {
+          map[item.q_num] = item;
+          return map;
+        }, {});
+
+        for (let i = 1; i <= totalColumns; i++) {
+          const result = historyMap[i];
+          let content = '';
+          let className = '';
+
+          if (result) {
+            // FIX: Use points for content, and check for submitted status
+            content = result.points;
+            if (result.correct) {
+              className = 'q-correct';
+            } else if (result.submitted) {
+              className = 'q-wrong';
+            } else {
+              className = 'q-missed'; // No Answer
+              content = 0; // Show zero points if missed/wrong
+            }
+          } else if (i === currentQNumber) {
+            content = '?';
+            className = '';
+          } else {
+            content = '—';
+            className = '';
+          }
+
+          rowHtml += `<td class="q-cell ${className}">${content}</td>`;
+        }
+
+        rowHtml += `<td>${player.score}</td>`;
+
+        tr.innerHTML = rowHtml;
+        tableBody.appendChild(tr);
+      });
+    }
+
+    // NEW: Listen for the countdown from the server
+    socket.on("reveal_countdown", data => {
+      // Show countdown timer
+      revealArea.innerHTML = `<h2 style="color: yellow; text-shadow: 1px 1px 2px #000;">
+                                ⏱️ Revealing correct answer and scores in: ${data.time}
+                              </h2>`;
+    });
+
+    socket.on("correct_answer_reveal", data => {
+
+      let correctText;
+      let options = data.options ? JSON.parse(data.options) : null;
+
+      if (data.type === 'mc' && options) {
+        const correctKey = Object.keys(options).find(key => options[key] === data.correct_answers[0]);
+        correctText = `Option ${correctKey}: ${data.correct_answers[0]}`;
+      } else {
+        correctText = data.correct_answers.join(' OR ');
+      }
+
+      revealArea.innerHTML =
+        `<h2 style="color: #2ecc71; text-shadow: 1px 1px 2px #000;">
+                ✅ CORRECT ANSWER (Q${data.q_num}): 
+                <strong style="font-size: 1.2em;">${correctText}</strong>
+            </h2>`;
+    });
+
+    // Scoreboard updates ONLY after the countdown is complete (triggered by the server)
+    socket.on("scoreboard_update", (players) => {
+      // This receives the final, complete score list after the question ends and countdown finishes.
+      currentQNumber = -1; // Reset active question flag
+      renderScoreboard(players);
+    });
+
+    // Set flag when a new question starts
+    socket.on("new_question", data => {
+      currentQNumber = data.q_num;
+      revealArea.innerHTML = `<h3 style="color: white;">Question Q${data.q_num} is active! Submit your answers now.</h3>`;
+    });
+
+    // Clear reveal area when question ends
+    socket.on("question_ended", data => {
+      revealArea.innerHTML = `<h3 style="color: white;">Question Q${data.q_num} has ended. Starting reveal countdown...</h3>`;
+    });
+  </script>
+</body>
+
+</html>

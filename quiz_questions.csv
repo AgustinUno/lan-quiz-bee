@@ -1,0 +1,5 @@
+question,answers,alt_answers,time_limit,category,points,type,options
+Luisa,And|or,,20,Easy,1,text,
+What is A ding?,qwer,,20,Medium,1,mc,"{""A"": ""qwer"", ""B"": ""sadas"", ""C"": ""asda"", ""D"": ""2342""}"
+sdsd,sdsd,,20,Easy,12,mc,"{""A"": ""sdsd"", ""B"": ""sdsd"", ""C"": ""sds"", ""D"": ""sds""}"
+asdsasafasfasfasfsaf,asdasdC,,30,Easy,2,mc,"{""A"": ""Asada"", ""B"": ""asdasB"", ""C"": ""asdasdC"", ""D"": ""asdsD""}"
